@@ -4,14 +4,19 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { HttpError } from './http.js';
 import { nextOrderStatus } from '../src/data/orderStatus.js';
 
-const requestIdPattern = /^[a-f0-9]{32}$/;
-const orderIdPattern = /^[a-f0-9]{64}$/;
+export const requestIdPattern = /^[a-f0-9]{32}$/;
+export const orderIdPattern = /^[a-f0-9]{64}$/;
 
-function sha256(value) {
+export function sha256(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function readCheckout(body) {
+export function computeOrderIdentity(uid, requestId) {
+  const orderId = sha256([uid, requestId]);
+  return { orderId, orderRef: 'WH-' + orderId.slice(0, 16).toUpperCase() };
+}
+
+export function readCheckout(body) {
   const name = typeof body?.delivery?.recipientName === 'string' ? body.delivery.recipientName.trim() : '';
   const phone = typeof body?.delivery?.phone === 'string' ? body.delivery.phone.trim() : '';
   const address = typeof body?.delivery?.address === 'string' ? body.delivery.address.trim() : '';
@@ -70,56 +75,95 @@ function orderDetails(snapshot) {
   return { ...orderSummary(snapshot), delivery, items };
 }
 
+function buildOrderItems(watches, items, expectedTotalCents) {
+  const orderItems = items.map(({ productId, quantity }, index) => {
+    const watch = watches[index].data();
+    if (watch?.active !== true || !Number.isSafeInteger(watch.stock) || quantity > watch.stock) {
+      throw new HttpError(422, 'A watch in your cart is unavailable in the selected quantity. Review your cart.', { catalogChanged: true });
+    }
+    const lineTotalCents = watch.priceCents * quantity;
+    if (!Number.isSafeInteger(lineTotalCents) || lineTotalCents < 0) throw new Error('Invalid catalog price');
+    return { productId, productName: watch.name, unitPriceCents: watch.priceCents, quantity, lineTotalCents };
+  });
+
+  const subtotalCents = orderItems.reduce((sum, item) => sum + item.lineTotalCents, 0);
+  if (!Number.isSafeInteger(subtotalCents)) throw new Error('Invalid order total');
+  if (expectedTotalCents !== undefined && expectedTotalCents !== subtotalCents) {
+    throw new HttpError(409, 'Prices changed. Review the updated total before placing your order.', { catalogChanged: true });
+  }
+  return { orderItems, subtotalCents };
+}
+
+/** Validate product availability and compute authoritative line items and subtotal from Firestore. */
+export async function verifyCheckoutStockAndTotal(db, items, expectedTotalCents) {
+  const products = db.collection('products');
+  const watches = await db.getAll(...items.map(({ productId }) => products.doc(String(productId))));
+  return buildOrderItems(watches, items, expectedTotalCents);
+}
+
+/** Atomically create an order and decrement product stock, returning any existing idempotent order snapshot. */
+export async function createOrderInTransaction(
+  db,
+  { uid, orderId, orderRef, requestHash, delivery, items, expectedTotalCents, paymentMethod = 'cod', paymentStatus = 'unpaid', paymentMeta = null },
+) {
+  const orders = db.collection('orders');
+  const products = db.collection('products');
+  const ref = orders.doc(orderId);
+
+  return db.runTransaction(async (tx) => {
+    const order = await tx.get(ref);
+    if (order.exists) return { existing: order, orderId, orderRef: order.get('orderRef') };
+
+    const watches = await tx.getAll(...items.map(({ productId }) => products.doc(String(productId))));
+    const { orderItems, subtotalCents } = buildOrderItems(watches, items, expectedTotalCents);
+
+    tx.create(ref, {
+      orderRef,
+      userId: uid,
+      delivery,
+      items: orderItems,
+      currency: 'USD',
+      subtotalCents,
+      discountCents: 0,
+      totalCents: subtotalCents,
+      paymentMethod,
+      paymentStatus,
+      status: 'pending',
+      createdAt: FieldValue.serverTimestamp(),
+      checkoutHash: requestHash,
+      ...(paymentMeta ?? {}),
+    });
+    watches.forEach((watch, index) => tx.update(watch.ref, {
+      stock: watch.get('stock') - items[index].quantity,
+    }));
+    return { existing: null, orderId, orderRef, subtotalCents };
+  });
+}
+
 export function createOrdersRouter(db) {
   const router = Router();
   const orders = db.collection('orders');
-  const products = db.collection('products');
 
   router.post('/', async (req, res) => {
     const checkout = readCheckout(req.body);
     if (!checkout) return res.status(400).json({ message: 'Check the delivery details and quantities in your cart.' });
 
     const { items, delivery, requestId } = checkout;
-    const orderId = sha256([req.identity.uid, requestId]);
+    const { orderId, orderRef } = computeOrderIdentity(req.identity.uid, requestId);
     const requestHash = sha256({ items, delivery });
-    const ref = orders.doc(orderId);
-    const orderRef = 'WH-' + orderId.slice(0, 16).toUpperCase();
     const expected = req.body.expectedTotalCents;
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) {
       throw new HttpError(400, 'Invalid checkout total.');
     }
 
-    const existing = await db.runTransaction(async (tx) => {
-      const order = await tx.get(ref);
-      if (order.exists) return order;
-
-      const watches = await tx.getAll(...items.map(({ productId }) => products.doc(String(productId))));
-      const orderItems = items.map(({ productId, quantity }, index) => {
-        const watch = watches[index].data();
-        if (watch?.active !== true || !Number.isSafeInteger(watch.stock) || quantity > watch.stock) {
-          throw new HttpError(422, 'A watch in your cart is unavailable in the selected quantity. Review your cart.', { catalogChanged: true });
-        }
-        const lineTotalCents = watch.priceCents * quantity;
-        if (!Number.isSafeInteger(lineTotalCents) || lineTotalCents < 0) throw new Error('Invalid catalog price');
-        return { productId, productName: watch.name, unitPriceCents: watch.priceCents, quantity, lineTotalCents };
-      });
-
-      const subtotalCents = orderItems.reduce((sum, item) => sum + item.lineTotalCents, 0);
-      if (!Number.isSafeInteger(subtotalCents)) throw new Error('Invalid order total');
-      if (expected !== undefined && expected !== subtotalCents) {
-        throw new HttpError(409, 'Prices changed. Review the updated total before placing your order.', { catalogChanged: true });
-      }
-
-      tx.create(ref, {
-        orderRef, userId: req.identity.uid, delivery, items: orderItems,
-        currency: 'USD', subtotalCents, discountCents: 0, totalCents: subtotalCents,
-        paymentMethod: 'cod', paymentStatus: 'unpaid', status: 'pending',
-        createdAt: FieldValue.serverTimestamp(), checkoutHash: requestHash,
-      });
-      watches.forEach((watch, index) => tx.update(watch.ref, {
-        stock: watch.get('stock') - items[index].quantity,
-      }));
-      return null;
+    const { existing } = await createOrderInTransaction(db, {
+      uid: req.identity.uid,
+      orderId,
+      orderRef,
+      requestHash,
+      delivery,
+      items,
+      expectedTotalCents: expected,
     });
 
     if (existing) return sendExistingOrder(res, existing, requestHash);

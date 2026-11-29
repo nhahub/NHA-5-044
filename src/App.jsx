@@ -61,9 +61,10 @@ export default function App() {
         <Route path="checkout" element={<RequireCustomer user={user}>
           {catalogStatus ?? <CheckoutPage key={user?.uid} cart={cart} user={user} refreshCatalog={retry} />}
         </RequireCustomer>} />
-        <Route path="payment/success" element={<PaymentPage />} />
-        <Route path="payment/failure" element={<PaymentPage />} />
-        <Route path="payment/pending" element={<PaymentPage />} />
+        <Route path="payment/callback" element={<PaymentPage user={user} cart={cart} refreshCatalog={retry} />} />
+        <Route path="payment/success" element={<PaymentPage user={user} cart={cart} refreshCatalog={retry} />} />
+        <Route path="payment/failure" element={<PaymentPage user={user} cart={cart} refreshCatalog={retry} />} />
+        <Route path="payment/pending" element={<PaymentPage user={user} cart={cart} refreshCatalog={retry} />} />
         <Route path="login" element={<CustomerAuthPage key="login" mode="login" user={user} />} />
         <Route path="register" element={<CustomerAuthPage key="register" mode="register" user={user} />} />
         <Route path="profile" element={<ProfilePage user={user} />} />

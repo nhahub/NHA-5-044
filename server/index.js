@@ -1,8 +1,13 @@
+import dotenv from 'dotenv';
 import express from 'express';
 import { auth, db } from './firebase.js';
 import { createOrdersRouter, createAdminOrdersRouter } from './orders.js';
+import { createPaymentsRouter, createPaymobWebhookHandler } from './payments.js';
 import { createCatalogRouter, createAdminCatalogRouter } from './catalog.js';
 import { HttpError, requireIdentity } from './http.js';
+
+dotenv.config({ path: '.env.local' });
+dotenv.config();
 
 const app = express();
 app.disable('x-powered-by');
@@ -12,6 +17,8 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api/catalog', createCatalogRouter(db));
 app.use('/api/orders', requireIdentity(auth), express.json({ limit: '16kb' }), createOrdersRouter(db));
+app.use('/api/payments', requireIdentity(auth), express.json({ limit: '16kb' }), createPaymentsRouter(db));
+app.post('/api/paymob-webhook', express.json({ limit: '64kb' }), createPaymobWebhookHandler(db));
 app.use('/api/admin', requireIdentity(auth, { admin: true }), express.json({ limit: '16kb' }));
 app.use('/api/admin/orders', createAdminOrdersRouter(db));
 app.use('/api/admin', createAdminCatalogRouter(db));
