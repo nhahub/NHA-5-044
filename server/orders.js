@@ -153,6 +153,24 @@ export function createAdminOrdersRouter(db) {
   const orders = db.collection('orders');
   const unavailable = () => new HttpError(404, 'This order is unavailable.');
 
+  router.get('/summary', async (req, res) => {
+    const statuses = [...Object.keys(nextOrderStatus), 'delivered'];
+    const summary = await db.runTransaction(async (tx) => {
+      const total = await tx.get(orders.count());
+      const { count } = total.data();
+      const breakdown = await Promise.all(statuses.map(async (status) => {
+        const result = await tx.get(orders.where('status', '==', status).count());
+        return { status, count: result.data().count };
+      }));
+
+      const other = count - breakdown.reduce((sum, entry) => sum + entry.count, 0);
+      if (other > 0) breakdown.push({ status: 'other', count: other });
+      return { count, statuses: breakdown };
+    }, { readOnly: true });
+
+    res.json(summary);
+  });
+
   router.get('/', async (req, res) => {
     const pageSize = 25;
     let query = orders.orderBy('createdAt', 'desc');

@@ -315,6 +315,20 @@ tbody tr:last-child td { border-bottom: 0; }
 .admin-metrics a { padding: 20px; border: 1px solid var(--border); }
 .admin-metrics strong { display: block; color: var(--brass); font-size: 2rem; }
 
+.admin-order-chart { margin-top: 24px; padding: clamp(18px, 4vw, 30px); border: 1px solid var(--border); }
+.admin-order-chart h2 { margin: 0 0 20px; font-size: clamp(22px, 3vw, 32px); }
+.admin-order-chart-content { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 290px); align-items: center; gap: clamp(24px, 5vw, 56px); }
+.admin-order-pie { width: 100%; max-width: 220px; aspect-ratio: 1; border-radius: 50%; }
+.admin-order-chart-legend { margin: 0; padding: 0; list-style: none; }
+.admin-order-chart-legend li { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 10px; padding: 8px 0; }
+.admin-order-chart-legend li + li { border-top: 1px solid var(--border); }
+.admin-order-chart-swatch { width: 10px; aspect-ratio: 1; border-radius: 50%; }
+
+@media (max-width: 520px) {
+  .admin-order-chart-content { grid-template-columns: 1fr; }
+  .admin-order-pie { width: min(100%, 180px); justify-self: center; }
+}
+
 .site-footer { border-top: 1px solid var(--border); margin-top: 32px; }
 .footer-inner { display: flex; min-height: 99px; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-block: 22px; }
 .footer-inner nav { flex-wrap: wrap; }

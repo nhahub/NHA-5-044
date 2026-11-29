@@ -69,9 +69,50 @@ function useAdminAction() {
   return { save, pending, error };
 }
 
+const orderStatusColors = {
+  pending: '#9b6a28',
+  processing: '#a45645',
+  shipped: '#486d85',
+  delivered: '#4b7356',
+  other: '#6b6255',
+};
+
+function OrderStatusChart({ count, statuses }) {
+  let start = 0;
+  const slices = [];
+  for (const { status, count: statusCount } of statuses) {
+    if (!statusCount) continue;
+    const end = start + statusCount;
+    slices.push(`${orderStatusColors[status]} ${start / count * 100}% ${end / count * 100}%`);
+    start = end;
+  }
+
+  return (
+    <section className="admin-order-chart" aria-labelledby="admin-order-chart-title">
+      <h2 id="admin-order-chart-title">Orders by status</h2>
+      {count === 0 ? <p className="muted">No orders to chart yet.</p> : (
+        <div className="admin-order-chart-content">
+          <div className="admin-order-pie" aria-hidden="true"
+            style={{ backgroundImage: `conic-gradient(${slices.join(', ')})` }} />
+          <ul className="admin-order-chart-legend" aria-label="Order totals by status">
+            {statuses.map(({ status, count: statusCount }) => (
+              <li key={status}>
+                <span className="admin-order-chart-swatch" aria-hidden="true"
+                  style={{ backgroundColor: orderStatusColors[status] }} />
+                <span>{statusLabel(status)}</span>
+                <strong>{statusCount.toLocaleString()}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AdminDashboard() {
   const catalog = useAdminData('/admin/catalog');
-  const activity = useAdminData('/admin/orders');
+  const activity = useAdminData('/admin/orders/summary');
 
   return (
     <>
@@ -81,7 +122,7 @@ export function AdminDashboard() {
         <Link to="/admin/orders"><strong>{activity.data?.count ?? '—'}</strong> Orders</Link>
       </div>
       {catalog.error && <LoadState {...catalog} />}
-      {activity.error && <LoadState {...activity} />}
+      {activity.data ? <OrderStatusChart {...activity.data} /> : <LoadState {...activity} />}
     </>
   );
 }
