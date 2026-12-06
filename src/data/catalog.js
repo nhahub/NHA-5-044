@@ -1,6 +1,6 @@
-const currency = new Intl.NumberFormat('en-US', {
+const currency = new Intl.NumberFormat('en-EG', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'EGP',
 });
 
 export function formatPrice(cents) {
