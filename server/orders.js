@@ -122,7 +122,7 @@ export async function createOrderInTransaction(
       userId: uid,
       delivery,
       items: orderItems,
-      currency: 'USD',
+      currency: 'EGP',
       subtotalCents,
       discountCents: 0,
       totalCents: subtotalCents,
